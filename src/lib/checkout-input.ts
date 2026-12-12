@@ -2,14 +2,16 @@
  * Input validation for the hosted-audit order path (/api/checkout).
  * Pure + synchronous so it is unit-testable without Stripe or network.
  *
- * All three tiers are purchasable. Every tier receives the same automated
+ * All four tiers are purchasable. Every tier receives the same automated
  * site-wide URL audit, delivered as a PDF + hosted link + email the moment
- * the grade finishes. The Deep Audit and Pro tiers additionally include the
- * hands-on Playwright work, which a person schedules from the order email.
+ * the grade finishes. Fix & Verify adds the Agent Fix Pack and automated
+ * re-verification runs (no person involved). The Deep Audit and Pro tiers
+ * additionally include the hands-on Playwright work, which a person
+ * schedules from the order email.
  */
 import { parseTargetUrl } from "./instant-grade.ts";
 
-export type AuditTier = "single" | "standard" | "pro";
+export type AuditTier = "single" | "fix" | "standard" | "pro";
 
 export type TierInfo = {
   label: string;
@@ -31,6 +33,14 @@ export const AUDIT_TIERS: Record<AuditTier, TierInfo> = {
     handsOn: false,
     includes: "Automated site-wide URL audit of up to 8 pages: security headers, cookies, CORS, exposed files, accessibility basics, broken links, mixed content, SEO and launch blockers, error leaks, TLS, email DNS, page weight.",
     next: "The audit runs now, usually in 30 to 60 seconds. The report renders on this page, is emailed to you as a PDF, and stays at the hosted link below.",
+  },
+  fix: {
+    label: "Fix & Verify",
+    amountCents: 29900,
+    priceEnv: "STRIPE_PRICE_AUDIT_FIX",
+    handsOn: false,
+    includes: "Everything in Single Run, plus an Agent Fix Pack: one markdown file your coding agent (Claude Code, Cursor, Codex) works through top to bottom. Then Verify my fixes re-runs the same audit up to 10 times in 30 days, marks every finding Fixed or Still open, and earns a shareable proof page once no critical, high or medium issues remain. We do not touch your code; your agent applies the fixes and we check them.",
+    next: "The audit runs now, usually in 30 to 60 seconds. When the report is ready, download the Agent Fix Pack on this page and hand it to your coding agent. After the fixes are live, come back here and press Verify my fixes.",
   },
   standard: {
     label: "Deep Audit",
@@ -61,7 +71,7 @@ export type CheckoutInput = {
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export function isAuditTier(value: unknown): value is AuditTier {
-  return value === "single" || value === "standard" || value === "pro";
+  return value === "single" || value === "fix" || value === "standard" || value === "pro";
 }
 
 export function tierInfo(tier: string): TierInfo {
@@ -75,7 +85,7 @@ export function formatUsd(cents: number): string {
 export function validateCheckoutInput(body: unknown): { ok: true; value: CheckoutInput } | { ok: false; error: string } {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const tier = b.tier ?? "single";
-  if (!isAuditTier(tier)) return { ok: false, error: "tier must be \"single\", \"standard\" or \"pro\"." };
+  if (!isAuditTier(tier)) return { ok: false, error: "tier must be \"single\", \"fix\", \"standard\" or \"pro\"." };
   if (b.authorized !== true) return { ok: false, error: "Confirm that you own this site or are authorised to test it." };
   const defer = b.defer_url === true;
 

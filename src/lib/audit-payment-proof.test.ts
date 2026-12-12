@@ -20,6 +20,8 @@ test("every tier is accepted at its exact amount and rejected at any other", () 
   assert.equal(validAuditPayment(session(true, "standard", 14900), true), true);
   assert.equal(validAuditPayment(session(true, "pro", 49900), true), true);
   assert.equal(validAuditPayment(session(true, "pro", 14900), true), false);
+  assert.equal(validAuditPayment(session(true, "fix", 29900), true), true);
+  assert.equal(validAuditPayment(session(true, "fix", 7900), true), false);
   assert.equal(validAuditPayment(session(true, "growth", 0), true), false);
 });
 

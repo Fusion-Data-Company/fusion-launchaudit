@@ -19,8 +19,8 @@ test("validateCheckoutInput defaults tier to single", () => {
   if (r.ok) assert.equal(r.value.tier, "single");
 });
 
-test("validateCheckoutInput sells all three tiers", () => {
-  for (const tier of ["single", "standard", "pro"] as const) {
+test("validateCheckoutInput sells all four tiers", () => {
+  for (const tier of ["single", "fix", "standard", "pro"] as const) {
     const r = validateCheckoutInput({ url: "https://example.com", email: "a@b.co", tier, authorized: true });
     assert.equal(r.ok, true, `should accept ${tier}`);
     if (r.ok) assert.equal(r.value.tier, tier);
@@ -69,4 +69,19 @@ test("tier price table matches the advertised prices and the Stripe env names", 
   assert.equal(formatUsd(14950), "$149.50");
   assert.equal(tierInfo("nonsense").label, "Single Run");
   assert.equal(tierInfo("pro").handsOn, true);
+});
+
+test("Fix & Verify is a $299 automated tier with its own price env and inline-price fallback name", () => {
+  const r = validateCheckoutInput({ url: "https://example.com", email: "a@b.co", tier: "fix", authorized: true });
+  assert.equal(r.ok, true);
+  if (r.ok) assert.equal(r.value.tier, "fix");
+  assert.equal(AUDIT_TIERS.fix.label, "Fix & Verify");
+  assert.equal(AUDIT_TIERS.fix.amountCents, 29900);
+  assert.equal(AUDIT_TIERS.fix.priceEnv, "STRIPE_PRICE_AUDIT_FIX");
+  assert.equal(AUDIT_TIERS.fix.handsOn, false);
+  assert.equal(formatUsd(AUDIT_TIERS.fix.amountCents), "$299");
+  assert.equal(tierInfo("fix").label, "Fix & Verify");
+  const bad = validateCheckoutInput({ url: "https://example.com", email: "a@b.co", tier: "Fix", authorized: true });
+  assert.equal(bad.ok, false);
+  if (!bad.ok) assert.match(bad.error, /"fix"/);
 });
