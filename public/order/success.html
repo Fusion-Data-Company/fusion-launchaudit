@@ -94,6 +94,25 @@
   .cf-result.err{color:var(--bad);font-size:13px;}
   #report-actions{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 18px;}
 
+  /* Fix & Verify: Agent Fix Pack download, Verify my fixes, run history, proof link. */
+  #fix-panel h3{font-family:var(--font-display);font-size:20px;margin:0 0 8px;}
+  #fix-panel ol{margin:0 0 4px;padding-left:20px;color:var(--ink-soft);font-size:14.5px;line-height:1.6;}
+  #fix-panel ol li{margin-bottom:6px;}
+  .fix-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:18px 0 0;}
+  .btn[disabled]{opacity:.55;cursor:not-allowed;}
+  .fix-status{font-family:var(--mono);font-size:12px;color:var(--ink-mut);margin:14px 0 0;line-height:1.7;}
+  .fix-proof{margin:18px 0 0;padding:14px 16px;border-radius:12px;background:rgba(78,203,138,.07);box-shadow:inset 0 0 0 1px rgba(78,203,138,.35);font-size:14px;color:var(--ink-soft);}
+  .fix-proof b{color:var(--ink);}
+  .fix-proof input{width:100%;margin-top:10px;height:40px;border-radius:10px;border:0;box-shadow:inset 0 0 0 1px var(--line-strong);background:rgba(201,206,219,.04);color:var(--ink);padding:0 12px;font-family:var(--mono);font-size:12.5px;}
+  .fix-score{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:18px 0 0;}
+  .fix-list{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px;}
+  .fix-list li{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--panel-2);box-shadow:inset 0 0 0 1px var(--line);font-size:13.5px;color:var(--ink-soft);}
+  .fix-list li span.t{flex:1;min-width:200px;color:var(--ink);}
+  .fix-sev{font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-mut);min-width:64px;}
+  .fix-sub{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-mut);margin:18px 0 0;}
+  .fix-history details{border-radius:10px;background:var(--panel-2);box-shadow:inset 0 0 0 1px var(--line);padding:10px 12px;margin-top:8px;font-size:13.5px;color:var(--ink-soft);}
+  .fix-history summary{cursor:pointer;color:var(--ink);}
+
   @media (max-width:767px){html,body{overflow-x:clip;max-width:100vw;} .la-what{min-width:230px;} .la-cat{min-width:96px;}}
   @media print{.page-plate,.actions,.steps{display:none!important;}body{background:#fff;color:#111;}}
 </style>
@@ -129,6 +148,8 @@
   <div id="grade" class="reveal"></div>
 
   <div class="card" id="report" hidden></div>
+
+  <div class="card" id="fix-panel" hidden></div>
 
   <p class="meta" id="meta"></p>
   <div class="actions">
