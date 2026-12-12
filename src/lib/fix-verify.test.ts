@@ -93,6 +93,20 @@ test("verification limits: tier, payment state, report readiness, 30 days, 10 ru
   assert.equal(refusal(checkVerifyAllowed(row(), [{ status: "failed", started_at: new Date(now - 61_000).toISOString() }], now)), 0);
 });
 
+test("delivery email for Fix & Verify links the Fix Pack and explains Verify my fixes; Single Run is unchanged", async () => {
+  const { deliveryEmail } = await import("./audit-delivery.ts");
+  const g = grade(60, [F("high", "Missing CSP")]);
+  const links = { report: "https://80-20.dev/api/order-report?session_id=cs_test_fixorder1", page: "https://80-20.dev/order/success?session_id=cs_test_fixorder1" };
+  const fix = deliveryEmail(row(), g, links).text;
+  assert.match(fix, /Agent Fix Pack/);
+  assert.match(fix, /\/api\/order-fix\?session_id=cs_test_fixorder1&action=pack/);
+  assert.match(fix, /press Verify my fixes/);
+  assert.match(fix, /We do not touch your code/);
+  const single = deliveryEmail(row({ tier: "single", amount_cents: 7900 }), g, links).text;
+  assert.doesNotMatch(single, /Fix Pack|Verify my fixes/);
+  assert.match(single, /nothing you need to do/);
+});
+
 // ---- endpoints against an embedded Postgres -------------------------------------
 
 test("order-fix and proof endpoints: auth, tier, closed payments, pack download, verify runs, limits and proof", async () => {

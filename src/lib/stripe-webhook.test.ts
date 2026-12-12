@@ -117,3 +117,35 @@ test("the fixture hook is ignored in production", async () => {
     }
   }
 });
+
+test("a Fix & Verify order is accepted at exactly $299 and queued for grading like Single Run", async () => {
+  const saved = { ...process.env };
+  const fixtureDir = await fs.mkdtemp(path.join(os.tmpdir(), "stripe-fixtures-fix-"));
+  delete process.env.POSTGRES_URL;
+  delete process.env.VERCEL_ENV;
+  process.env.STRIPE_WEBHOOK_SECRET = "whsec_webhook_test";
+  process.env.STRIPE_SECRET_KEY = "sk_test_unit";
+  process.env.STRIPE_SESSION_FIXTURE_DIR = fixtureDir;
+  process.env.LAUNCHAUDIT_LOCAL_DB ??= `/tmp/launchaudit-webhook-fix-${process.pid}-${Date.now()}`;
+  try {
+    const fix: EventSession = { id: "cs_fix_paid", payment_status: "paid", amount_total: 29900, customer_email: "buyer@example.com", metadata: { target_url: "https://example.com", tier: "fix" } };
+    await fs.writeFile(path.join(fixtureDir, "cs_fix_paid.json"), JSON.stringify(canonical(fix)));
+    const accepted = await invoke(checkoutEvent(fix));
+    assert.equal(accepted.statusCode, 200);
+    assert.equal((accepted.body as { status?: string }).status, "queued");
+    assert.ok(started.includes("cs_fix_paid"));
+
+    const cheap: EventSession = { ...fix, id: "cs_fix_wrong_amount", amount_total: 7900 };
+    await fs.writeFile(path.join(fixtureDir, "cs_fix_wrong_amount.json"), JSON.stringify(canonical(cheap)));
+    assert.deepEqual((await invoke(checkoutEvent(cheap))).body, { received: true, ignored: "not_verified_paid_audit" });
+
+    const sql = await getSqlClient();
+    assert.ok(sql);
+    const rows = await sql("select tier, amount_cents, status from paid_audits where stripe_session_id like 'cs_fix_%'");
+    assert.deepEqual(rows, [{ tier: "fix", amount_cents: 29900, status: "queued" }]);
+  } finally {
+    for (const k of ["STRIPE_WEBHOOK_SECRET", "STRIPE_SECRET_KEY", "STRIPE_SESSION_FIXTURE_DIR", "LAUNCHAUDIT_LOCAL_DB", "POSTGRES_URL", "VERCEL_ENV"]) {
+      if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+    }
+  }
+});

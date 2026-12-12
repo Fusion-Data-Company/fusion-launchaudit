@@ -44,6 +44,11 @@ export function orderReportRouteUrl(sessionId: string): string {
   return `${SITE_URL}/api/order-report?session_id=${encodeURIComponent(sessionId)}`;
 }
 
+/** Fix & Verify: the Agent Fix Pack download, guarded by the same session id as the order page. */
+export function orderFixPackUrl(sessionId: string): string {
+  return `${SITE_URL}/api/order-fix?session_id=${encodeURIComponent(sessionId)}&action=pack`;
+}
+
 const BAND_LABEL: Record<string, string> = { green: "URL checks clear", yellow: "needs work", red: "not ready" };
 
 /** Plain-text email body. Plain hyphens, straight quotes, no filler. */
@@ -75,9 +80,16 @@ export function deliveryEmail(row: PaidAuditRow, grade: OkGrade, links: { report
     `Your order page keeps working and re-renders the report any time:`,
     links.page,
     ``,
+    ...(row.tier === "fix" ? [
+      `Your Agent Fix Pack (one markdown file for Claude Code, Cursor or Codex, ordered worst first):`,
+      orderFixPackUrl(row.stripe_session_id),
+      ``,
+    ] : []),
     info.handsOn
       ? `What happens next: ${next}`
-      : `What happens next: nothing you need to do. If we could not read part of the site, the report says so plainly rather than guessing.`,
+      : row.tier === "fix"
+        ? `What happens next: hand the Fix Pack to your coding agent. We do not touch your code; your agent applies the fixes. Once they are live, open your order page and press Verify my fixes: we re-run the same audit and mark every finding Fixed or Still open. You have up to 10 verification runs within 30 days of payment, and a shareable proof page once no critical, high or medium issues remain.`
+        : `What happens next: nothing you need to do. If we could not read part of the site, the report says so plainly rather than guessing.`,
     ``,
     `Order: ${row.id}, ${info.label}, ${formatUsd(row.amount_cents)}, site ${host}.`,
     ``,
