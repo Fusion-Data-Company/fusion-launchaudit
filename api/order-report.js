@@ -32968,6 +32968,14 @@ var AUDIT_TIERS = {
     includes: "Automated site-wide URL audit of up to 8 pages: security headers, cookies, CORS, exposed files, accessibility basics, broken links, mixed content, SEO and launch blockers, error leaks, TLS, email DNS, page weight.",
     next: "The audit runs now, usually in 30 to 60 seconds. The report renders on this page, is emailed to you as a PDF, and stays at the hosted link below."
   },
+  fix: {
+    label: "Fix & Verify",
+    amountCents: 29900,
+    priceEnv: "STRIPE_PRICE_AUDIT_FIX",
+    handsOn: false,
+    includes: "Everything in Single Run, plus an Agent Fix Pack: one markdown file your coding agent (Claude Code, Cursor, Codex) works through top to bottom. Then Verify my fixes re-runs the same audit up to 10 times in 30 days, marks every finding Fixed or Still open, and earns a shareable proof page once no critical, high or medium issues remain. We do not touch your code; your agent applies the fixes and we check them.",
+    next: "The audit runs now, usually in 30 to 60 seconds. When the report is ready, download the Agent Fix Pack on this page and hand it to your coding agent. After the fixes are live, come back here and press Verify my fixes."
+  },
   standard: {
     label: "Deep Audit",
     amountCents: 14900,
@@ -32986,7 +32994,7 @@ var AUDIT_TIERS = {
   }
 };
 function isAuditTier(value) {
-  return value === "single" || value === "standard" || value === "pro";
+  return value === "single" || value === "fix" || value === "standard" || value === "pro";
 }
 function tierInfo(tier) {
   return isAuditTier(tier) ? AUDIT_TIERS[tier] : AUDIT_TIERS.single;
@@ -32996,6 +33004,9 @@ function formatUsd(cents) {
 }
 
 // src/lib/payment-lifecycle.ts
+function isClosedPaymentStatus(status) {
+  return status === "payment_failed" || status === "refunded" || status === "disputed";
+}
 var paymentLifecycleSchema = `create table if not exists paid_audit_payment_state (
   stripe_session_id text primary key,
   status text not null check(status in ('payment_failed','refunded','disputed')),
@@ -33023,7 +33034,8 @@ alter table paid_audits add column if not exists grade_claim_token text;
 alter table paid_audits add column if not exists grade_claimed_at timestamptz;
 alter table paid_audits add column if not exists report_pdf_url text;
 alter table paid_audits add column if not exists delivery_json jsonb;
-alter table paid_audits add column if not exists delivered_email_at timestamptz;`;
+alter table paid_audits add column if not exists delivered_email_at timestamptz;
+alter table paid_audits add column if not exists url_request_json jsonb;`;
 var demoReportsSchemaSql = `create table if not exists demo_reports (
   id text primary key,
   url text not null,
@@ -33690,7 +33702,7 @@ var INK = [0.08, 0.08, 0.1];
 var MUTED = [0.38, 0.39, 0.44];
 var RULE = [0.82, 0.83, 0.86];
 var BAND = { green: [0.09, 0.55, 0.32], yellow: [0.72, 0.5, 0.05], red: [0.75, 0.16, 0.2] };
-var BAND_LABEL = { green: "Launch ready", yellow: "Needs work", red: "Not ready" };
+var BAND_LABEL = { green: "URL checks clear", yellow: "Needs work", red: "Not ready" };
 var SEV_COLOR = { critical: [0.75, 0.12, 0.18], high: [0.8, 0.3, 0.1], medium: [0.65, 0.45, 0.05], low: [0.2, 0.4, 0.65] };
 var SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3 };
 function hostOf(url) {
@@ -33744,7 +33756,7 @@ function renderAuditReportPdf(input) {
   const metaW = W5 - (metaX - doc.margin) - 14;
   const metaLines = [
     `${order.tierLabel}  |  ${formatUsd(order.amountCents)}  |  Order ${order.id}`,
-    `Paid ${fmtDate(order.createdAt)}${order.completedAt ? `  |  Audited ${fmtDate(order.completedAt)}` : ""}`,
+    input.sample ? `Sample generated ${fmtDate(order.completedAt || order.createdAt)}` : `Paid ${fmtDate(order.createdAt)}${order.completedAt ? `  |  Audited ${fmtDate(order.completedAt)}` : ""}`,
     deep ? `${deep.pages_scanned} page${deep.pages_scanned === 1 ? "" : "s"} scanned  |  ${deep.checks_run} check groups  |  ${grade.passed} passed` : `${grade.passed} checks passed`,
     `Findings: ${findings.length}  (${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low)`
   ];
@@ -33860,7 +33872,7 @@ async function handler(req, res) {
       res.status(404).json({ error: "No order for that session id." });
       return;
     }
-    if (row.status === "refunded" || row.status === "disputed") {
+    if (isClosedPaymentStatus(row.status)) {
       res.status(410).json({ error: `This order was ${row.status}; the report is no longer served.` });
       return;
     }

@@ -18830,6 +18830,14 @@ var AUDIT_TIERS = {
     includes: "Automated site-wide URL audit of up to 8 pages: security headers, cookies, CORS, exposed files, accessibility basics, broken links, mixed content, SEO and launch blockers, error leaks, TLS, email DNS, page weight.",
     next: "The audit runs now, usually in 30 to 60 seconds. The report renders on this page, is emailed to you as a PDF, and stays at the hosted link below."
   },
+  fix: {
+    label: "Fix & Verify",
+    amountCents: 29900,
+    priceEnv: "STRIPE_PRICE_AUDIT_FIX",
+    handsOn: false,
+    includes: "Everything in Single Run, plus an Agent Fix Pack: one markdown file your coding agent (Claude Code, Cursor, Codex) works through top to bottom. Then Verify my fixes re-runs the same audit up to 10 times in 30 days, marks every finding Fixed or Still open, and earns a shareable proof page once no critical, high or medium issues remain. We do not touch your code; your agent applies the fixes and we check them.",
+    next: "The audit runs now, usually in 30 to 60 seconds. When the report is ready, download the Agent Fix Pack on this page and hand it to your coding agent. After the fixes are live, come back here and press Verify my fixes."
+  },
   standard: {
     label: "Deep Audit",
     amountCents: 14900,
@@ -18849,12 +18857,12 @@ var AUDIT_TIERS = {
 };
 var EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 function isAuditTier(value) {
-  return value === "single" || value === "standard" || value === "pro";
+  return value === "single" || value === "fix" || value === "standard" || value === "pro";
 }
 function validateCheckoutInput(body) {
   const b = body && typeof body === "object" ? body : {};
   const tier = b.tier ?? "single";
-  if (!isAuditTier(tier)) return { ok: false, error: 'tier must be "single", "standard" or "pro".' };
+  if (!isAuditTier(tier)) return { ok: false, error: 'tier must be "single", "fix", "standard" or "pro".' };
   if (b.authorized !== true) return { ok: false, error: "Confirm that you own this site or are authorised to test it." };
   const defer = b.defer_url === true;
   const rawUrl = typeof b.url === "string" ? b.url.trim() : "";

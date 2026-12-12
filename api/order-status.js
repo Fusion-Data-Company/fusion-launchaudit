@@ -35510,6 +35510,14 @@ var init_dist2 = __esm({
   }
 });
 
+// src/lib/hands-on-work.ts
+async function handsOnState(sql, orderId) {
+  const exists = await sql("select to_regclass('audit_hands_on_work') as relation");
+  if (!exists[0]?.relation) return "pending_scope";
+  const row = (await sql("select state from audit_hands_on_work where order_id=$1", [orderId]))[0];
+  return row?.state === "scoped" || row?.state === "report_delivered" || row?.state === "complete" ? row.state : "pending_scope";
+}
+
 // src/lib/db.ts
 var cachedClient = null;
 async function getSqlClient(env = process.env) {
@@ -35543,6 +35551,9 @@ async function getSqlClient(env = process.env) {
 }
 
 // src/lib/payment-lifecycle.ts
+function isClosedPaymentStatus(status) {
+  return status === "payment_failed" || status === "refunded" || status === "disputed";
+}
 var paymentLifecycleSchema = `create table if not exists paid_audit_payment_state (
   stripe_session_id text primary key,
   status text not null check(status in ('payment_failed','refunded','disputed')),
@@ -35554,7 +35565,7 @@ async function reconcilePaymentState(sql, session) {
 }
 
 // src/lib/paid-audits.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 
 // src/lib/storage-contract.ts
 var paidAuditsSchemaSql = `create table if not exists paid_audits (
@@ -35577,7 +35588,8 @@ alter table paid_audits add column if not exists grade_claim_token text;
 alter table paid_audits add column if not exists grade_claimed_at timestamptz;
 alter table paid_audits add column if not exists report_pdf_url text;
 alter table paid_audits add column if not exists delivery_json jsonb;
-alter table paid_audits add column if not exists delivered_email_at timestamptz;`;
+alter table paid_audits add column if not exists delivered_email_at timestamptz;
+alter table paid_audits add column if not exists url_request_json jsonb;`;
 var demoReportsSchemaSql = `create table if not exists demo_reports (
   id text primary key,
   url text not null,
@@ -36350,12 +36362,13 @@ function parseRobots(text) {
       lastWasAgent = true;
       continue;
     }
-    lastWasAgent = false;
     if (field === "sitemap") {
       sitemaps.push(value);
       continue;
     }
+    if (field !== "disallow" && field !== "allow") continue;
     if (!current) continue;
+    lastWasAgent = false;
     if (field === "disallow") current.disallow.push(value);
     else if (field === "allow") current.allow.push(value);
   }
@@ -36363,19 +36376,23 @@ function parseRobots(text) {
 }
 function groupFor(groups, agent2) {
   const name2 = agent2.toLowerCase();
-  let best = null;
+  let matching = [];
   let bestLen = -1;
   for (const g5 of groups) {
-    for (const token of g5.agents) {
-      if (token === "*") continue;
-      if (name2.startsWith(token) && token.length > bestLen) {
-        best = g5;
-        bestLen = token.length;
-      }
-    }
+    const length = Math.max(-1, ...g5.agents.filter((token) => token !== "*" && token.length > 0 && name2.startsWith(token)).map((token) => token.length));
+    if (length > bestLen) {
+      matching = [g5];
+      bestLen = length;
+    } else if (length >= 0 && length === bestLen) matching.push(g5);
   }
-  if (best) return best;
-  return groups.find((g5) => g5.agents.includes("*")) ?? null;
+  if (!matching.length) matching = groups.filter((g5) => g5.agents.includes("*"));
+  if (!matching.length) return null;
+  if (matching.length === 1) return matching[0];
+  return {
+    agents: [...new Set(matching.flatMap((g5) => g5.agents))],
+    allow: [...new Set(matching.flatMap((g5) => g5.allow))],
+    disallow: [...new Set(matching.flatMap((g5) => g5.disallow))]
+  };
 }
 function matchesRoot(pattern) {
   const p6 = pattern.trim();
@@ -36393,15 +36410,14 @@ function robotsVerdict(text) {
   const { groups, sitemaps } = parseRobots(text);
   const blockedAgents = [];
   for (const agent2 of LAUNCH_AGENTS) {
-    const g5 = agent2 === "*" ? groups.find((x5) => x5.agents.includes("*")) ?? null : groupFor(groups, agent2);
+    const g5 = groupFor(groups, agent2);
     if (g5 && groupBlocksRoot(g5)) blockedAgents.push(agent2);
   }
   const otherBlockedAgents = [];
-  for (const g5 of groups) {
-    if (g5.agents.includes("*")) continue;
-    if (groupBlocksRoot(g5)) {
-      for (const a3 of g5.agents) if (!otherBlockedAgents.includes(a3)) otherBlockedAgents.push(a3);
-    }
+  const otherAgents = new Set(groups.flatMap((g5) => g5.agents).filter((a3) => a3 !== "*"));
+  for (const agent2 of otherAgents) {
+    const g5 = groupFor(groups, agent2);
+    if (g5 && groupBlocksRoot(g5)) otherBlockedAgents.push(agent2);
   }
   return { blocked: blockedAgents.length > 0, blockedAgents, otherBlockedAgents, sitemaps };
 }
@@ -36801,6 +36817,14 @@ var AUDIT_TIERS = {
     includes: "Automated site-wide URL audit of up to 8 pages: security headers, cookies, CORS, exposed files, accessibility basics, broken links, mixed content, SEO and launch blockers, error leaks, TLS, email DNS, page weight.",
     next: "The audit runs now, usually in 30 to 60 seconds. The report renders on this page, is emailed to you as a PDF, and stays at the hosted link below."
   },
+  fix: {
+    label: "Fix & Verify",
+    amountCents: 29900,
+    priceEnv: "STRIPE_PRICE_AUDIT_FIX",
+    handsOn: false,
+    includes: "Everything in Single Run, plus an Agent Fix Pack: one markdown file your coding agent (Claude Code, Cursor, Codex) works through top to bottom. Then Verify my fixes re-runs the same audit up to 10 times in 30 days, marks every finding Fixed or Still open, and earns a shareable proof page once no critical, high or medium issues remain. We do not touch your code; your agent applies the fixes and we check them.",
+    next: "The audit runs now, usually in 30 to 60 seconds. When the report is ready, download the Agent Fix Pack on this page and hand it to your coding agent. After the fixes are live, come back here and press Verify my fixes."
+  },
   standard: {
     label: "Deep Audit",
     amountCents: 14900,
@@ -36819,7 +36843,7 @@ var AUDIT_TIERS = {
   }
 };
 function isAuditTier(value) {
-  return value === "single" || value === "standard" || value === "pro";
+  return value === "single" || value === "fix" || value === "standard" || value === "pro";
 }
 function tierInfo(tier) {
   return isAuditTier(tier) ? AUDIT_TIERS[tier] : AUDIT_TIERS.single;
@@ -36828,13 +36852,50 @@ function formatUsd(cents) {
   return `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
 }
 
+// src/lib/audit-delivery.ts
+import { randomUUID } from "node:crypto";
+
 // src/lib/mailer.ts
 import fs2 from "node:fs/promises";
 import path from "node:path";
 import tls2 from "node:tls";
 import { randomBytes } from "node:crypto";
 function mailerConfigured(env = process.env) {
-  return Boolean(env.MONITOR_SMTP_URL && env.MONITOR_MAIL_FROM);
+  return Boolean(env.MONITOR_SMTP_URL && env.MONITOR_MAIL_FROM || env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_REFRESH_TOKEN && (env.MONITOR_MAIL_FROM || env.FROM_EMAIL));
+}
+async function sendGmailMessage(message, env, request = fetch) {
+  let accessToken;
+  try {
+    const response = await request("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: env.GOOGLE_CLIENT_ID,
+        client_secret: env.GOOGLE_CLIENT_SECRET,
+        refresh_token: env.GOOGLE_REFRESH_TOKEN,
+        grant_type: "refresh_token"
+      }),
+      signal: AbortSignal.timeout(12e3)
+    });
+    const data = await response.json();
+    if (!response.ok || !data.access_token) return { ok: false, error: `Gmail authorization rejected: HTTP ${response.status}. Reconnect the Fusion sender.` };
+    accessToken = data.access_token;
+  } catch {
+    return { ok: false, error: "Gmail authorization unavailable before sending. No message was submitted." };
+  }
+  try {
+    const response = await request("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ raw: Buffer.from(message, "utf8").toString("base64url") }),
+      signal: AbortSignal.timeout(2e4)
+    });
+    if (!response.ok) return { ok: false, error: `Gmail send rejected: HTTP ${response.status}.` };
+    const data = await response.json();
+    return data.id ? { ok: true, id: data.id } : { ok: false, error: "Gmail send outcome uncertain: no message identifier returned." };
+  } catch {
+    return { ok: false, error: "Gmail send outcome uncertain. Check the sender before retrying." };
+  }
 }
 function b64(s5) {
   return Buffer.from(s5, "utf8").toString("base64");
@@ -36917,10 +36978,11 @@ async function captureMessage(message, env) {
   }
 }
 async function sendMail(input, env = process.env) {
-  const from = env.MONITOR_MAIL_FROM || "no-reply@80-20.dev";
+  const from = env.MONITOR_MAIL_FROM || env.FROM_EMAIL || "no-reply@80-20.dev";
   const message = buildMessage(from, input);
   const captured = await captureMessage(message, env) ?? void 0;
-  if (!mailerConfigured(env)) return { skipped: "SMTP not configured (MONITOR_SMTP_URL / MONITOR_MAIL_FROM unset)", captured };
+  if (!mailerConfigured(env)) return { skipped: "Email sender not configured (SMTP or Fusion Google Workspace required)", captured };
+  if (!env.MONITOR_SMTP_URL) return { ...await sendGmailMessage(message, env), captured };
   let url;
   try {
     url = new URL(env.MONITOR_SMTP_URL);
@@ -37492,7 +37554,7 @@ var INK = [0.08, 0.08, 0.1];
 var MUTED = [0.38, 0.39, 0.44];
 var RULE = [0.82, 0.83, 0.86];
 var BAND = { green: [0.09, 0.55, 0.32], yellow: [0.72, 0.5, 0.05], red: [0.75, 0.16, 0.2] };
-var BAND_LABEL = { green: "Launch ready", yellow: "Needs work", red: "Not ready" };
+var BAND_LABEL = { green: "URL checks clear", yellow: "Needs work", red: "Not ready" };
 var SEV_COLOR = { critical: [0.75, 0.12, 0.18], high: [0.8, 0.3, 0.1], medium: [0.65, 0.45, 0.05], low: [0.2, 0.4, 0.65] };
 var SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3 };
 function hostOf(url) {
@@ -37546,7 +37608,7 @@ function renderAuditReportPdf(input) {
   const metaW = W5 - (metaX - doc.margin) - 14;
   const metaLines = [
     `${order.tierLabel}  |  ${formatUsd(order.amountCents)}  |  Order ${order.id}`,
-    `Paid ${fmtDate(order.createdAt)}${order.completedAt ? `  |  Audited ${fmtDate(order.completedAt)}` : ""}`,
+    input.sample ? `Sample generated ${fmtDate(order.completedAt || order.createdAt)}` : `Paid ${fmtDate(order.createdAt)}${order.completedAt ? `  |  Audited ${fmtDate(order.completedAt)}` : ""}`,
     deep ? `${deep.pages_scanned} page${deep.pages_scanned === 1 ? "" : "s"} scanned  |  ${deep.checks_run} check groups  |  ${grade.passed} passed` : `${grade.passed} checks passed`,
     `Findings: ${findings.length}  (${counts.critical} critical, ${counts.high} high, ${counts.medium} medium, ${counts.low} low)`
   ];
@@ -37632,19 +37694,25 @@ function orderPageUrl(sessionId) {
 function orderReportRouteUrl(sessionId) {
   return `${SITE_URL}/api/order-report?session_id=${encodeURIComponent(sessionId)}`;
 }
-var BAND_LABEL2 = { green: "launch ready", yellow: "needs work", red: "not ready" };
+function orderFixPackUrl(sessionId) {
+  return `${SITE_URL}/api/order-fix?session_id=${encodeURIComponent(sessionId)}&action=pack`;
+}
+var BAND_LABEL2 = { green: "URL checks clear", yellow: "needs work", red: "not ready" };
 function deliveryEmail(row, grade, links) {
   const info2 = tierInfo(row.tier);
   const host = hostOf2(grade.url);
   const top = grade.findings.slice(0, 5).map((f5, i3) => `${i3 + 1}. [${f5.severity.toUpperCase()}] ${f5.title}`).join("\n");
   const pages = "pages_scanned" in grade ? grade.pages_scanned : 1;
+  const work = row.delivery_json?.hands_on?.status;
+  const next = work === "complete" ? "Your hands-on work is recorded as complete. Reply if you need help with the delivered findings." : work === "report_delivered" ? "Your hands-on report is delivered. The Pro walkthrough and re-audit remain tracked separately until completed." : work === "scoped" ? "Your hands-on scope is confirmed. The separately delivered browser report follows the agreed scope schedule." : info2.next;
   const lines = [
     `Hi,`,
     ``,
-    `Your ${info2.label} audit of ${grade.url} is finished.`,
+    info2.handsOn ? `Your automated URL report for ${grade.url} is ready.` : `Your ${info2.label} audit of ${grade.url} is finished.`,
     ``,
     `Score: ${grade.score}/100 (${BAND_LABEL2[grade.band] ?? grade.band}). ${grade.summary}`,
     `Pages scanned: ${pages}. Checks passed: ${grade.passed}. Findings: ${grade.findings.length}.`,
+    `This automated URL report does not verify signed-in workflows, payments, or authorization. Hands-on work, when included, is delivered separately.`,
     ``,
     grade.findings.length ? `Top findings:
 ${top}` : `No findings at the URL level. Every check that can be answered from outside the app came back clean.`,
@@ -37655,7 +37723,12 @@ ${top}` : `No findings at the URL level. Every check that can be answered from o
     `Your order page keeps working and re-renders the report any time:`,
     links.page,
     ``,
-    info2.handsOn ? `What happens next: ${info2.next}` : `What happens next: nothing you need to do. If we could not read part of the site, the report says so plainly rather than guessing.`,
+    ...row.tier === "fix" ? [
+      `Your Agent Fix Pack (one markdown file for Claude Code, Cursor or Codex, ordered worst first):`,
+      orderFixPackUrl(row.stripe_session_id),
+      ``
+    ] : [],
+    info2.handsOn ? `What happens next: ${next}` : row.tier === "fix" ? `What happens next: hand the Fix Pack to your coding agent. We do not touch your code; your agent applies the fixes. Once they are live, open your order page and press Verify my fixes: we re-run the same audit and mark every finding Fixed or Still open. You have up to 10 verification runs within 30 days of payment, and a shareable proof page once no critical, high or medium issues remain.` : `What happens next: nothing you need to do. If we could not read part of the site, the report says so plainly rather than guessing.`,
     ``,
     `Order: ${row.id}, ${info2.label}, ${formatUsd(row.amount_cents)}, site ${host}.`,
     ``,
@@ -37673,51 +37746,135 @@ async function uploadPdf(row, host, pdf) {
   try {
     const blob = await Promise.resolve().then(() => (init_dist2(), dist_exports2));
     const pathname = `launchaudit/orders/${row.id}/${reportFilename(host)}`;
-    const r = await blob.put(pathname, pdf, { access: "public", addRandomSuffix: true, contentType: "application/pdf", token });
+    const r = await blob.put(pathname, pdf, { access: "private", addRandomSuffix: true, contentType: "application/pdf", token });
     return { url: r.url, pathname: r.pathname };
   } catch {
     return null;
   }
 }
-async function deliverPaidAudit(sql, row) {
+var DELIVERY_RECOVERY_PREDICATE = `status = 'delivered' and delivered_email_at is null
+  and coalesce(delivery_json->'email'->>'status','') <> 'sent'
+  and (delivery_json is null
+    or (delivery_json->'attempt'->>'state' in ('preparing','retryable')
+      and (delivery_json->'attempt'->>'started_at')::timestamptz < now() - interval '10 minutes')
+    or (delivery_json->'attempt' is null and delivery_json->'email'->>'status' = 'skipped'))`;
+function definitelyRejected(error) {
+  const rejection = /^SMTP step (\d+) expected \d+, got: [45]\d\d(?:[ -]|$)/.exec(error);
+  return Boolean(rejection && Number(rejection[1]) <= 8) || /^Gmail authorization (rejected|unavailable)/.test(error) || /^Gmail send rejected: HTTP 4\d\d\./.test(error) || /^(MONITOR_SMTP_URL is not a valid URL|Only smtps:\/\/)/.test(error);
+}
+var URL_RECEIPT_RECOVERY_PREDICATE = `status = 'awaiting_url' and (
+  url_request_json is null or (url_request_json->>'state' in ('preparing','retryable')
+    and (url_request_json->>'started_at')::timestamptz < now() - interval '10 minutes'))`;
+async function sendOrderUrlReceipt(sql, row, deps = {}) {
+  if (row.status !== "awaiting_url") return row;
+  const record = { token: randomUUID(), state: "preparing", started_at: (/* @__PURE__ */ new Date()).toISOString() };
+  const current = async () => (await sql("select * from paid_audits where id=$1", [row.id]))[0] ?? row;
+  const claim = await sql(`update paid_audits set url_request_json=$2::jsonb
+    where id=$1 and ${URL_RECEIPT_RECOVERY_PREDICATE} returning *`, [row.id, JSON.stringify(record)]);
+  if (!claim.length) return current();
+  row = claim[0];
+  const info2 = tierInfo(row.tier);
+  record.state = "sending";
+  const sending = await sql(
+    `update paid_audits set url_request_json=$2::jsonb
+    where id=$1 and status='awaiting_url' and url_request_json->>'token'=$3 returning id`,
+    [row.id, JSON.stringify(record), record.token]
+  );
+  if (!sending.length) return current();
+  try {
+    const sent = await (deps.send ?? sendMail)({
+      to: row.email,
+      subject: "Your 80/20 order is saved: add your website to begin",
+      text: `Hi,
+
+Your ${info2.label} payment of ${formatUsd(row.amount_cents)} is confirmed.
+
+One step remains: tell us which website to audit. Your audit has not started yet.
+
+Open your saved order, enter your website, and start the audit:
+${orderPageUrl(row.stripe_session_id)}
+
+After you submit it, the automated report runs even if you close the page. We will email the PDF when it is ready.
+
+Included: ${info2.includes}
+${info2.handsOn ? "After you submit your site, we will email within one business day to confirm the hands-on scope and arrange any test access.\n" : ""}
+Keep this private order link for your records. Questions? Reply to this email.
+
+Rob Yeager
+Fusion Data Company
+80/20 Launch Audit`
+    });
+    record.state = "ok" in sent ? sent.ok ? "done" : definitelyRejected(sent.error) ? "retryable" : "uncertain" : "retryable";
+    record.detail = "ok" in sent ? sent.ok ? null : sent.error : sent.skipped;
+    record.provider_message_id = "ok" in sent && sent.ok ? sent.id ?? null : null;
+  } catch {
+    record.state = "uncertain";
+    record.detail = "Email acceptance is unconfirmed. Check the sender before retrying.";
+  }
+  await sql(`update paid_audits set url_request_json=$2::jsonb
+    where id=$1 and url_request_json->>'token'=$3`, [row.id, JSON.stringify(record), record.token]);
+  return current();
+}
+async function deliverPaidAudit(sql, row, deps = {}) {
+  if (row.status !== "delivered") return row;
   const grade = row.grade_json && "ok" in row.grade_json && row.grade_json.ok ? row.grade_json : null;
   if (!grade) return row;
-  if (row.delivery_json && row.delivery_json.email.status === "sent" && row.report_url) return row;
+  const token = randomUUID();
+  const at4 = (/* @__PURE__ */ new Date()).toISOString();
+  const routeUrl = orderReportRouteUrl(row.stripe_session_id);
   const info2 = tierInfo(row.tier);
+  const record = {
+    attempt: { token, state: "preparing", started_at: at4 },
+    delivered_at: at4,
+    pdf_bytes: 0,
+    blob: row.delivery_json?.blob ?? null,
+    email: { status: "skipped", detail: "Preparing report delivery.", to: row.email, at: at4, subject: "", preview: "" },
+    hands_on: { required: info2.handsOn, status: info2.handsOn ? await handsOnState(sql, row.id) : "not_applicable" }
+  };
+  const claimed = await sql(
+    `update paid_audits set report_url=$2, report_pdf_url=$2,
+    delivery_json=$3::jsonb where id=$1 and ${DELIVERY_RECOVERY_PREDICATE} returning *`,
+    [row.id, routeUrl, JSON.stringify(record)]
+  );
+  if (!claimed.length) return (await sql("select * from paid_audits where id=$1", [row.id]))[0] ?? row;
+  row = claimed[0];
   const host = hostOf2(grade.url);
   const pdf = renderAuditReportPdf({
     grade,
     order: { id: row.id, tier: row.tier, tierLabel: info2.label, amountCents: row.amount_cents, email: row.email, targetUrl: row.target_url, createdAt: row.created_at, completedAt: row.completed_at, includes: info2.includes, next: info2.next, handsOn: info2.handsOn },
-    links: { page: orderPageUrl(row.stripe_session_id), report: orderReportRouteUrl(row.stripe_session_id) }
+    links: { page: orderPageUrl(row.stripe_session_id), report: routeUrl }
   });
-  const blob = await uploadPdf(row, host, pdf);
-  const routeUrl = orderReportRouteUrl(row.stripe_session_id);
-  const reportUrl = blob?.url ?? routeUrl;
+  const blob = record.blob ?? await (deps.upload ?? uploadPdf)(row, host, pdf);
+  const reportUrl = routeUrl;
   const mail = deliveryEmail(row, grade, { report: reportUrl, page: orderPageUrl(row.stripe_session_id) });
-  const at4 = (/* @__PURE__ */ new Date()).toISOString();
-  const sent = await sendMail({ to: row.email, subject: mail.subject, text: mail.text, attachments: [{ filename: reportFilename(host), contentType: "application/pdf", content: pdf }] });
-  const email = {
-    status: "ok" in sent ? sent.ok ? "sent" : "error" : "skipped",
-    detail: "ok" in sent ? sent.ok ? null : sent.error : sent.skipped,
-    to: row.email,
-    at: at4,
-    subject: mail.subject,
-    preview: mail.text.slice(0, 900),
-    captured: sent.captured ?? null
-  };
-  const record = {
-    delivered_at: at4,
-    pdf_bytes: pdf.length,
-    blob,
-    email,
-    hands_on: { required: info2.handsOn, status: info2.handsOn ? "scheduled_by_email" : "not_applicable" }
-  };
-  await sql(
-    `update paid_audits set report_url = $2, report_pdf_url = $3, delivery_json = $4::jsonb, delivered_email_at = case when $5::boolean then now() else delivered_email_at end where id = $1`,
-    [row.id, reportUrl, routeUrl, JSON.stringify(record), email.status === "sent"]
+  record.pdf_bytes = pdf.length;
+  record.blob = blob;
+  record.attempt.state = "sending";
+  record.email = { status: "error", detail: "Email acceptance is unconfirmed. Hold for operator review; do not resend automatically.", to: row.email, at: at4, subject: mail.subject, preview: mail.text.slice(0, 900) };
+  const sending = await sql(
+    `update paid_audits set report_url=$2, delivery_json=$3::jsonb
+    where id=$1 and status='delivered' and delivery_json->'attempt'->>'token'=$4 returning id`,
+    [row.id, reportUrl, JSON.stringify(record), token]
   );
-  const rows = await sql(`select * from paid_audits where id = $1 limit 1`, [row.id]);
-  return rows[0] ?? { ...row, report_url: reportUrl, report_pdf_url: routeUrl, delivery_json: record };
+  if (sending.length) {
+    try {
+      const sent = await (deps.send ?? sendMail)({ to: row.email, subject: mail.subject, text: mail.text, attachments: [{ filename: reportFilename(host), contentType: "application/pdf", content: pdf }] });
+      record.email.status = "ok" in sent ? sent.ok ? "sent" : "error" : "skipped";
+      record.email.detail = "ok" in sent ? sent.ok ? null : sent.error : sent.skipped;
+      record.email.captured = sent.captured ?? null;
+      record.email.provider_message_id = "ok" in sent && sent.ok ? sent.id ?? null : null;
+      record.attempt.state = "ok" in sent ? sent.ok ? "done" : definitelyRejected(sent.error) ? "retryable" : "uncertain" : "retryable";
+    } catch {
+      record.attempt.state = "uncertain";
+    }
+    await sql(
+      `update paid_audits set delivery_json=$2::jsonb,
+      delivered_email_at=case when $3::boolean then now() else delivered_email_at end
+      where id=$1 and status='delivered' and delivery_json->'attempt'->>'token'=$4`,
+      [row.id, JSON.stringify(record), record.email.status === "sent", token]
+    );
+  }
+  return (await sql("select * from paid_audits where id=$1", [row.id]))[0] ?? row;
 }
 
 // src/lib/paid-audits.ts
@@ -37730,8 +37887,11 @@ async function getPaidAuditBySession(sql, stripeSessionId) {
   return rows[0] ?? null;
 }
 async function gradePaidAudit(sql, row) {
+  if (row.status === "awaiting_url") return sendOrderUrlReceipt(sql, row);
+  if (row.status === "delivered") return deliverPaidAudit(sql, row);
+  if (row.status === "blocked") return retryBlockedRefund(sql, row);
   if (row.status !== "queued") return row;
-  const claim = randomUUID();
+  const claim = randomUUID2();
   const owned = await sql(`update paid_audits set grade_claim_token=$2, grade_claimed_at=now()
     where id=$1 and status='queued'
       and (grade_claimed_at is null or grade_claimed_at < now() - interval '10 minutes')
@@ -37750,11 +37910,11 @@ async function gradePaidAudit(sql, row) {
     const refund = await refundBlockedOrder(sql, row, claim);
     await sql(`update paid_audits set grade_json = $2::jsonb, status = 'blocked', completed_at = now() where id = $1 and status='queued' and grade_claim_token=$3`, [row.id, JSON.stringify({ error: result.error, blocked: true, http_status: result.http_status ?? null, refund }), claim]);
   } else {
-    await sql(`update paid_audits set grade_json = $2::jsonb, grade_claim_token=null, grade_claimed_at=null where id = $1 and status='queued' and grade_claim_token=$3`, [row.id, JSON.stringify({ error: result.error }), claim]);
+    await sql(`update paid_audits set grade_json = $2::jsonb, grade_claim_token=null where id = $1 and status='queued' and grade_claim_token=$3`, [row.id, JSON.stringify({ error: result.error }), claim]);
   }
   return await getPaidAuditBySession(sql, row.stripe_session_id) ?? row;
 }
-async function refundBlockedOrder(sql, row, claim) {
+async function refundBlockedOrder(sql, row, claim, expectedStatus = "queued") {
   const secret = process.env.STRIPE_SECRET_KEY;
   if (!secret) return { skipped: "STRIPE_SECRET_KEY unset" };
   if (process.env.AUTO_REFUND_BLOCKED === "0") return { skipped: "AUTO_REFUND_BLOCKED=0" };
@@ -37763,7 +37923,7 @@ async function refundBlockedOrder(sql, row, claim) {
     const current = await sql(`select a.status, a.grade_claim_token
       from paid_audits a where a.id=$1 limit 1`, [row.id]);
     const currentRow = current[0];
-    if (!currentRow || currentRow.status !== "queued" || currentRow.grade_claim_token !== claim) {
+    if (!currentRow || currentRow.status !== expectedStatus || currentRow.grade_claim_token !== claim) {
       return { skipped: `order is ${currentRow?.status ?? "missing"}` };
     }
     const session = await stripeGet(secret, `/v1/checkout/sessions/${encodeURIComponent(row.stripe_session_id)}`);
@@ -37779,23 +37939,38 @@ async function refundBlockedOrder(sql, row, claim) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
 }
+var BLOCKED_REFUND_RECOVERY_PREDICATE = `status = 'blocked'
+  and grade_json->>'blocked' = 'true'
+  and coalesce(grade_json->'refund'->>'id','') = ''
+  and (grade_claimed_at is null or grade_claimed_at < now() - interval '10 minutes')`;
+async function retryBlockedRefund(sql, row) {
+  const claim = randomUUID2();
+  const owned = await sql(`update paid_audits set grade_claim_token=$2,grade_claimed_at=now()
+    where id=$1 and ${BLOCKED_REFUND_RECOVERY_PREDICATE} returning id`, [row.id, claim]);
+  if (!owned.length) return await getPaidAuditBySession(sql, row.stripe_session_id) ?? row;
+  const refund = await refundBlockedOrder(sql, row, claim, "blocked");
+  await sql(`update paid_audits set grade_json=jsonb_set(grade_json,'{refund}',$2::jsonb),grade_claim_token=null
+    where id=$1 and status='blocked' and grade_claim_token=$3`, [row.id, JSON.stringify(refund), claim]);
+  return await getPaidAuditBySession(sql, row.stripe_session_id) ?? row;
+}
 function emailHint(email) {
   if (!email || !email.includes("@")) return null;
   const [local, domain] = email.split("@");
   return `${local.slice(0, 1)}***@${domain}`;
 }
 function publicOrderStatus(row) {
-  const closed = row.status === "refunded" || row.status === "disputed";
+  const closed = isClosedPaymentStatus(row.status);
   const g5 = !closed && row.grade_json && "ok" in row.grade_json && row.grade_json.ok ? row.grade_json : null;
   const gj = row.grade_json;
   const blocked = gj && gj.blocked ? gj.error ?? null : null;
-  const refunded = !!(gj && gj.refund && gj.refund.id);
+  const refunded = row.status === "refunded";
   const info2 = tierInfo(row.tier);
   const delivery = row.delivery_json ?? null;
   return {
     status: row.status,
     blocked,
     refunded,
+    refund_requested: !!gj?.refund?.id,
     tier: row.tier,
     tier_label: info2.label,
     hands_on: info2.handsOn,
@@ -37807,8 +37982,9 @@ function publicOrderStatus(row) {
     email_hint: emailHint(row.email),
     created_at: row.created_at,
     completed_at: row.completed_at,
-    report_url: closed ? null : row.report_url,
-    report_pdf_url: closed ? null : row.report_pdf_url ?? null,
+    // Do not redistribute a persisted legacy public Blob URL outside payment checks.
+    report_url: closed || !g5 ? null : orderReportRouteUrl(row.stripe_session_id),
+    report_pdf_url: closed || !g5 ? null : orderReportRouteUrl(row.stripe_session_id),
     email_delivery: closed || !delivery ? null : { status: delivery.email.status, at: delivery.email.at, detail: delivery.email.status === "sent" ? null : delivery.email.detail },
     grade: g5 ? {
       url: g5.url,
@@ -37852,8 +38028,10 @@ async function handler(req, res) {
       res.status(200).json({ ok: true, status: "pending", grade: null, report_url: null });
       return;
     }
-    if (row.status === "queued") row = await gradePaidAudit(sql, row);
-    res.status(200).json({ ok: true, ...publicOrderStatus(row) });
+    if (row.status === "queued" || row.status === "delivered") row = await gradePaidAudit(sql, row);
+    const status = publicOrderStatus(row);
+    const workState = status.hands_on && row.status === "delivered" ? await handsOnState(sql, row.id).catch(() => "unavailable") : null;
+    res.status(200).json({ ok: true, ...status, hands_on_state: workState });
   } catch (e) {
     res.status(500).json({ error: e instanceof Error ? e.message : "Could not load order." });
   }

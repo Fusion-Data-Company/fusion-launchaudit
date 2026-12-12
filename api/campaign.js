@@ -14610,7 +14610,8 @@ alter table paid_audits add column if not exists grade_claim_token text;
 alter table paid_audits add column if not exists grade_claimed_at timestamptz;
 alter table paid_audits add column if not exists report_pdf_url text;
 alter table paid_audits add column if not exists delivery_json jsonb;
-alter table paid_audits add column if not exists delivered_email_at timestamptz;`;
+alter table paid_audits add column if not exists delivered_email_at timestamptz;
+alter table paid_audits add column if not exists url_request_json jsonb;`;
 var demoReportsSchemaSql = `create table if not exists demo_reports (
   id text primary key,
   url text not null,

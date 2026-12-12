@@ -33488,12 +33488,13 @@ function parseRobots(text) {
       lastWasAgent = true;
       continue;
     }
-    lastWasAgent = false;
     if (field === "sitemap") {
       sitemaps.push(value);
       continue;
     }
+    if (field !== "disallow" && field !== "allow") continue;
     if (!current) continue;
+    lastWasAgent = false;
     if (field === "disallow") current.disallow.push(value);
     else if (field === "allow") current.allow.push(value);
   }
@@ -33501,19 +33502,23 @@ function parseRobots(text) {
 }
 function groupFor(groups, agent2) {
   const name2 = agent2.toLowerCase();
-  let best = null;
+  let matching = [];
   let bestLen = -1;
   for (const g5 of groups) {
-    for (const token of g5.agents) {
-      if (token === "*") continue;
-      if (name2.startsWith(token) && token.length > bestLen) {
-        best = g5;
-        bestLen = token.length;
-      }
-    }
+    const length = Math.max(-1, ...g5.agents.filter((token) => token !== "*" && token.length > 0 && name2.startsWith(token)).map((token) => token.length));
+    if (length > bestLen) {
+      matching = [g5];
+      bestLen = length;
+    } else if (length >= 0 && length === bestLen) matching.push(g5);
   }
-  if (best) return best;
-  return groups.find((g5) => g5.agents.includes("*")) ?? null;
+  if (!matching.length) matching = groups.filter((g5) => g5.agents.includes("*"));
+  if (!matching.length) return null;
+  if (matching.length === 1) return matching[0];
+  return {
+    agents: [...new Set(matching.flatMap((g5) => g5.agents))],
+    allow: [...new Set(matching.flatMap((g5) => g5.allow))],
+    disallow: [...new Set(matching.flatMap((g5) => g5.disallow))]
+  };
 }
 function matchesRoot(pattern) {
   const p6 = pattern.trim();
@@ -33531,15 +33536,14 @@ function robotsVerdict(text) {
   const { groups, sitemaps } = parseRobots(text);
   const blockedAgents = [];
   for (const agent2 of LAUNCH_AGENTS) {
-    const g5 = agent2 === "*" ? groups.find((x5) => x5.agents.includes("*")) ?? null : groupFor(groups, agent2);
+    const g5 = groupFor(groups, agent2);
     if (g5 && groupBlocksRoot(g5)) blockedAgents.push(agent2);
   }
   const otherBlockedAgents = [];
-  for (const g5 of groups) {
-    if (g5.agents.includes("*")) continue;
-    if (groupBlocksRoot(g5)) {
-      for (const a3 of g5.agents) if (!otherBlockedAgents.includes(a3)) otherBlockedAgents.push(a3);
-    }
+  const otherAgents = new Set(groups.flatMap((g5) => g5.agents).filter((a3) => a3 !== "*"));
+  for (const agent2 of otherAgents) {
+    const g5 = groupFor(groups, agent2);
+    if (g5 && groupBlocksRoot(g5)) otherBlockedAgents.push(agent2);
   }
   return { blocked: blockedAgents.length > 0, blockedAgents, otherBlockedAgents, sitemaps };
 }
@@ -33918,7 +33922,8 @@ alter table paid_audits add column if not exists grade_claim_token text;
 alter table paid_audits add column if not exists grade_claimed_at timestamptz;
 alter table paid_audits add column if not exists report_pdf_url text;
 alter table paid_audits add column if not exists delivery_json jsonb;
-alter table paid_audits add column if not exists delivered_email_at timestamptz;`;
+alter table paid_audits add column if not exists delivered_email_at timestamptz;
+alter table paid_audits add column if not exists url_request_json jsonb;`;
 var demoReportsSchemaSql = `create table if not exists demo_reports (
   id text primary key,
   url text not null,
@@ -34142,7 +34147,41 @@ import path from "node:path";
 import tls2 from "node:tls";
 import { randomBytes } from "node:crypto";
 function mailerConfigured(env = process.env) {
-  return Boolean(env.MONITOR_SMTP_URL && env.MONITOR_MAIL_FROM);
+  return Boolean(env.MONITOR_SMTP_URL && env.MONITOR_MAIL_FROM || env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_REFRESH_TOKEN && (env.MONITOR_MAIL_FROM || env.FROM_EMAIL));
+}
+async function sendGmailMessage(message, env, request = fetch) {
+  let accessToken;
+  try {
+    const response = await request("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: env.GOOGLE_CLIENT_ID,
+        client_secret: env.GOOGLE_CLIENT_SECRET,
+        refresh_token: env.GOOGLE_REFRESH_TOKEN,
+        grant_type: "refresh_token"
+      }),
+      signal: AbortSignal.timeout(12e3)
+    });
+    const data = await response.json();
+    if (!response.ok || !data.access_token) return { ok: false, error: `Gmail authorization rejected: HTTP ${response.status}. Reconnect the Fusion sender.` };
+    accessToken = data.access_token;
+  } catch {
+    return { ok: false, error: "Gmail authorization unavailable before sending. No message was submitted." };
+  }
+  try {
+    const response = await request("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ raw: Buffer.from(message, "utf8").toString("base64url") }),
+      signal: AbortSignal.timeout(2e4)
+    });
+    if (!response.ok) return { ok: false, error: `Gmail send rejected: HTTP ${response.status}.` };
+    const data = await response.json();
+    return data.id ? { ok: true, id: data.id } : { ok: false, error: "Gmail send outcome uncertain: no message identifier returned." };
+  } catch {
+    return { ok: false, error: "Gmail send outcome uncertain. Check the sender before retrying." };
+  }
 }
 function b64(s5) {
   return Buffer.from(s5, "utf8").toString("base64");
@@ -34225,10 +34264,11 @@ async function captureMessage(message, env) {
   }
 }
 async function sendMail(input, env = process.env) {
-  const from = env.MONITOR_MAIL_FROM || "no-reply@80-20.dev";
+  const from = env.MONITOR_MAIL_FROM || env.FROM_EMAIL || "no-reply@80-20.dev";
   const message = buildMessage(from, input);
   const captured = await captureMessage(message, env) ?? void 0;
-  if (!mailerConfigured(env)) return { skipped: "SMTP not configured (MONITOR_SMTP_URL / MONITOR_MAIL_FROM unset)", captured };
+  if (!mailerConfigured(env)) return { skipped: "Email sender not configured (SMTP or Fusion Google Workspace required)", captured };
+  if (!env.MONITOR_SMTP_URL) return { ...await sendGmailMessage(message, env), captured };
   let url;
   try {
     url = new URL(env.MONITOR_SMTP_URL);
