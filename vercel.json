@@ -33,6 +33,12 @@
     },
     "api/demo.js": {
       "maxDuration": 300
+    },
+    "api/order-fix.js": {
+      "maxDuration": 300
+    },
+    "api/proof.js": {
+      "maxDuration": 30
     }
   },
   "crons": [
@@ -51,6 +57,12 @@
     {
       "path": "/api/order-reporting",
       "schedule": "20 * * * *"
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/proof/:id",
+      "destination": "/api/proof?id=:id"
     }
   ],
   "redirects": [
