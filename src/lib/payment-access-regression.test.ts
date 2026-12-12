@@ -39,6 +39,7 @@ mock.module(moduleUrl('src/lib/checkout-input.ts'), {namedExports:{
 const reportUrl = id=>'https://fixture.invalid/api/order-report?session_id='+id;
 mock.module(moduleUrl('src/lib/audit-delivery.ts'), {namedExports:{
   deliverPaidAudit:forbidden,
+  sendOrderUrlReceipt:forbidden,
   orderReportRouteUrl:reportUrl,
   orderPageUrl:id=>'https://fixture.invalid/order/success?session_id='+id
 }});
