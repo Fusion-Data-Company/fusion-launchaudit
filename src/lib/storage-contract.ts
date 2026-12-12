@@ -179,6 +179,23 @@ alter table paid_audits add column if not exists delivery_json jsonb;
 alter table paid_audits add column if not exists delivered_email_at timestamptz;
 alter table paid_audits add column if not exists url_request_json jsonb;`;
 
+/** db/migrations/011_fix_verifications.sql: Fix & Verify re-audit runs, keyed to the paid order. */
+export const fixVerificationsSchemaSql = `create table if not exists audit_fix_verifications (
+  id text primary key,
+  order_id text not null references paid_audits(id),
+  run_number integer not null check (run_number between 1 and 10),
+  status text not null default 'running' check (status in ('running','done','failed')),
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  grade_json jsonb,
+  diff_json jsonb,
+  error text,
+  proof_id text unique,
+  unique (order_id, run_number)
+);
+create unique index if not exists audit_fix_verifications_one_running on audit_fix_verifications (order_id) where status = 'running';
+create index if not exists audit_fix_verifications_order_idx on audit_fix_verifications (order_id, started_at desc);`;
+
 /** db/migrations/008_order_delivery_and_demo.sql: the persisted public /demo report (one real run, served, never re-run per view). */
 export const demoReportsSchemaSql = `create table if not exists demo_reports (
   id text primary key,
