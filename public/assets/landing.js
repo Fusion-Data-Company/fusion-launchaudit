@@ -162,7 +162,8 @@
       +'<div class="elite-empty__mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 8.3-7 9.5C8 19.3 5 15.4 5 11V6z"/><path d="M9 12l2 2 4-4"/></svg></div>'
       +'<h4>Nothing showing on the surface.</h4>'
       +'<p>Every check that can be answered from outside your app came back clean. That is worth something &mdash; and it is also the limit of what one HTTP conversation can prove. It says nothing yet about broken access control, your admin API, or what your server hands a stranger who asks directly.</p>'
-      +'<a class="btn btn-primary" href="#connect">Run the deep audit in your own agent &rarr;</a></div>';
+      +'<a class="btn btn-primary" href="#order" data-order-prefill="1">Check every page, not just this one &mdash; $79 &rarr;</a> '
+      +'<a class="btn btn-ghost" href="#connect">Run the deep audit in your own agent &rarr;</a></div>';
   }
 
   function blockedState(d){
@@ -205,11 +206,23 @@
         +'</div>'
       +'</div>'
       +body
-      +'<div class="rep-actions"><a class="btn btn-primary" href="#connect">Run the deep audit &mdash; free in your agent &rarr;</a>'
+      +'<div class="rep-actions"><a class="btn btn-primary" href="#order" data-order-prefill="1">Get the full site-wide audit &mdash; $79, in about a minute &rarr;</a>'
+      +'<a class="btn btn-ghost" href="#connect">Run the deep audit free in your agent &rarr;</a>'
       +(current.origin?'<a class="btn btn-ghost" href="/monitor?url='+encodeURIComponent(current.origin)+'">Track this URL over time &rarr;</a>':'')+'</div>'
       +'<p class="rep-note">'+esc(d.note||'')+'</p></div>';
-    wireCopy(); wireUnlock(d);
+    wireCopy(); wireUnlock(d); wireOrderPrefill();
     if(window.eliteMotionRefresh) window.eliteMotionRefresh();
+  }
+
+  /* The free scan's paid next step: carry the scanned URL into the order form and pick Single Run. */
+  function wireOrderPrefill(){
+    Array.prototype.forEach.call(out.querySelectorAll('[data-order-prefill]'), function(a){
+      a.addEventListener('click', function(){
+        var u=document.getElementById('order-url'); if(u && current.origin && !u.value) u.value=current.origin;
+        var r=document.getElementById('tier-single'); if(r){ r.checked=true; r.dispatchEvent(new Event('change')); }
+        setTimeout(function(){ var e=document.getElementById('order-email'); if(e) e.focus({preventScroll:true}); }, 400);
+      });
+    });
   }
 
   function wireCopy(){
