@@ -114,6 +114,103 @@
     });
   }
 
+  /* Fix & Verify: Agent Fix Pack, Verify my fixes (same automated audit, same URL), run history, proof link. */
+  var fixPanel=document.getElementById('fix-panel'), fixApi='/api/order-fix', fixTimer=null;
+  var SEV_ORDER={critical:0,high:1,medium:2,low:3};
+  function fmtDate(v){ try{ return new Date(v).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}); }catch(e){ return String(v||''); } }
+  function diffHtml(diff){
+    if(!diff) return '';
+    var delta=diff.score_delta>0?'+'+diff.score_delta:String(diff.score_delta);
+    var rows=diff.findings.map(function(f){
+      return '<li><span class="fix-sev">'+esc(f.severity)+'</span><span class="t">'+esc(f.title)+'</span>'
+        +(f.state==='fixed'?'<span class="chip chip-ok sev-chip">Fixed</span>':'<span class="chip chip-warn sev-chip">Still open</span>')+'</li>';
+    }).join('');
+    var added=diff.new_findings.slice().sort(function(a,b){return SEV_ORDER[a.severity]-SEV_ORDER[b.severity];}).map(function(f){
+      return '<li><span class="fix-sev">'+esc(f.severity)+'</span><span class="t">'+esc(f.title)+'</span><span class="chip chip-bad sev-chip">New</span></li>';
+    }).join('');
+    return '<div class="fix-score">'
+      +'<div class="lh-cell"><div class="v">'+esc(diff.score_before)+'</div><div class="k">Score then</div></div>'
+      +'<div class="lh-cell"><div class="v">'+esc(diff.score_after)+'</div><div class="k">Score now ('+esc(delta)+')</div></div>'
+      +'<div class="lh-cell"><div class="v">'+esc(diff.counts.fixed)+'</div><div class="k">Fixed</div></div>'
+      +'<div class="lh-cell"><div class="v">'+esc(diff.counts.still_open)+'</div><div class="k">Still open</div></div>'
+      +'<div class="lh-cell"><div class="v">'+esc(diff.counts.new)+'</div><div class="k">New</div></div></div>'
+      +(rows?'<p class="fix-sub">Original findings</p><ul class="fix-list">'+rows+'</ul>':'<p class="fix-sub">The original report had no findings.</p>')
+      +(added?'<p class="fix-sub">New findings</p><ul class="fix-list">'+added+'</ul>':'');
+  }
+  function proofHtml(path){
+    if(!path) return '';
+    var full=window.location.origin+path;
+    return '<div class="fix-proof"><b>Proof earned.</b> No critical, high or medium findings remain. This public page shows the site, the date verified, the before and after score and how many findings were fixed. It does not show your email.'
+      +'<div class="fix-row" style="margin-top:12px"><a class="btn ghost" href="'+esc(path)+'" target="_blank" rel="noopener">Open the proof page</a></div>'
+      +'<input type="text" readonly value="'+esc(full)+'" aria-label="Shareable proof link" /></div>';
+  }
+  function renderFixState(h, latest){
+    var status=document.getElementById('fix-status'), btn=document.getElementById('fix-verify');
+    var proof=document.getElementById('fix-proof'), result=document.getElementById('fix-result'), hist=document.getElementById('fix-history');
+    if(!status||!btn) return;
+    status.textContent=h.runs_used+' of '+h.limits.max_runs+' verification runs used'+(h.window_closes_at?' · runs available until '+fmtDate(h.window_closes_at):'')+' · at least '+h.limits.min_spacing_sec+' seconds between runs. Every run, including one that cannot finish, counts.';
+    btn.disabled=!h.can_verify;
+    btn.textContent='Verify my fixes';
+    if(!h.can_verify && h.blocked_reason){ status.textContent+=' '+h.blocked_reason; }
+    if(fixTimer){ clearTimeout(fixTimer); fixTimer=null; }
+    if(!h.can_verify && h.retry_after_sec){ fixTimer=setTimeout(loadFixHistory, h.retry_after_sec*1000+500); }
+    var running=(h.runs||[]).some(function(r){return r.status==='running';});
+    if(running && !h.can_verify && !h.retry_after_sec){ fixTimer=setTimeout(loadFixHistory, 10000); }
+    proof.innerHTML=proofHtml(h.proof_url);
+    var show=latest||(h.runs||[]).filter(function(r){return r.status!=='running';})[0];
+    if(show && show.status==='done'){
+      result.innerHTML='<p class="fix-sub">Run '+esc(show.run_number)+' · '+esc(fmtDate(show.finished_at||show.started_at))+'</p>'+diffHtml(show.diff);
+    } else if(show && show.status==='failed'){
+      result.innerHTML='<p class="cf-result err" style="margin:16px 0 0">Run '+esc(show.run_number)+' could not finish: '+esc(show.error||'the audit did not complete')+' Your fixes were not judged; try again once the site answers normally.</p>';
+    } else if(running){
+      result.innerHTML='<div class="loadbar" style="margin-top:18px"></div><p class="fix-status">A verification run is in progress. This updates itself.</p>';
+    } else result.innerHTML='';
+    var runs=(h.runs||[]).filter(function(r){return r.status!=='running';});
+    hist.innerHTML=runs.length?'<p class="fix-sub">Run history</p>'+runs.map(function(r){
+      var line='Run '+r.run_number+' · '+fmtDate(r.finished_at||r.started_at)+' · '
+        +(r.status==='done'?r.diff.score_before+' → '+r.diff.score_after+' · '+r.diff.counts.fixed+' fixed, '+r.diff.counts.still_open+' still open, '+r.diff.counts.new+' new'+(r.proof_url?' · proof earned':''):'did not finish');
+      return '<details><summary>'+esc(line)+'</summary>'+(r.status==='done'?diffHtml(r.diff):'<p class="fix-status">'+esc(r.error||'')+'</p>')+'</details>';
+    }).join(''):'';
+  }
+  async function loadFixHistory(){
+    var err=document.getElementById('fix-err');
+    try{
+      var r=await fetch(fixApi+'?session_id='+encodeURIComponent(sid)+'&action=history',{cache:'no-store'});
+      var h=await r.json();
+      if(!r.ok||!h||!h.ok){ if(err){err.hidden=false;err.textContent=(h&&h.error)||'Could not load your verification runs.';} return; }
+      if(err) err.hidden=true;
+      renderFixState(h);
+    }catch(e){ if(err){err.hidden=false;err.textContent='Could not reach the order service. Reload to try again.';} }
+  }
+  function renderFixPanel(d){
+    if(!fixPanel||d.tier!=='fix') return;
+    fixPanel.hidden=false;
+    fixPanel.innerHTML='<h3>Fix &amp; Verify</h3>'
+      +'<ol><li>Download the Agent Fix Pack and give it to your coding agent (Claude Code, Cursor or Codex). It lists every finding worst first with the fix and how to check it. We do not touch your code; your agent applies the fixes.</li>'
+      +'<li>When the fixes are live at <b>'+esc(d.target_url)+'</b>, press <b>Verify my fixes</b>. We re-run the same automated audit on the same URL and mark every original finding Fixed or Still open, plus anything new.</li>'
+      +'<li>Once no critical, high or medium findings remain, you get a shareable proof page.</li></ol>'
+      +'<div class="fix-row"><a class="btn" href="'+fixApi+'?session_id='+encodeURIComponent(sid)+'&amp;action=pack" download>Download Agent Fix Pack</a>'
+      +'<button type="button" class="btn ghost" id="fix-verify" disabled>Verify my fixes</button></div>'
+      +'<p class="fix-status" id="fix-status">Loading your verification runs...</p>'
+      +'<div id="fix-err" class="cf-result err" hidden></div>'
+      +'<div id="fix-proof"></div><div id="fix-result" aria-live="polite"></div><div class="fix-history" id="fix-history"></div>';
+    var btn=document.getElementById('fix-verify'), err=document.getElementById('fix-err'), result=document.getElementById('fix-result');
+    btn.addEventListener('click', async function(){
+      btn.disabled=true; btn.textContent='Verifying... about a minute'; err.hidden=true;
+      result.innerHTML='<div class="loadbar" style="margin-top:18px"></div><p class="fix-status">Re-running the site-wide audit on '+esc(d.target_url)+'. Keep this page open; if you close it, the result is saved here.</p>';
+      try{
+        var r=await fetch(fixApi,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session_id:sid})});
+        var res=await r.json().catch(function(){return null;});
+        if(r.ok&&res&&res.ok){ renderFixState(res, res.run); refresh(); return; }
+        err.hidden=false; err.textContent=(res&&res.error)||'The verification run could not start. Try again.';
+      }catch(ex){
+        err.hidden=false; err.textContent='Lost contact with the order service. If a run started, its result appears here shortly.';
+      }
+      loadFixHistory();
+    });
+    loadFixHistory();
+  }
+
   var tries=0, delay=3000;
   async function poll(){
     tries++;
@@ -198,7 +295,10 @@
         var workState=d.hands_on_state||'pending_scope';
         report.innerHTML=d.hands_on
           ? '<p style="font-family:var(--font-display);font-size:18px;margin:0 0 6px">'+esc(workLabels[workState]||workLabels.unavailable)+'</p><p style="margin:0;font-size:13.5px;color:var(--ink-mut);line-height:1.65">'+esc(workNext[workState]||workNext.unavailable)+'</p>'
+          : d.tier==='fix'
+          ? '<p style="font-family:var(--font-display);font-size:18px;margin:0 0 6px">Fix &amp; Verify report ready.</p><p style="margin:0;font-size:13.5px;color:var(--ink-mut);line-height:1.65">Your Agent Fix Pack and the Verify my fixes button are below.</p>'
           : '<p style="font-family:var(--font-display);font-size:18px;margin:0 0 6px">Single Run report ready.</p><p style="margin:0;font-size:13.5px;color:var(--ink-mut);line-height:1.65">For a scoped browser assessment with evidence and a fix plan, see the <a href="/#order" style="color:var(--accent-ink)">Deep Audit</a>.</p>';
+        renderFixPanel(d);
       }
       else if(d.grade_error){
         var retrying=d.status==='queued' && tries<40;

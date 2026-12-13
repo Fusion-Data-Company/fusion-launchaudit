@@ -398,6 +398,9 @@
   .tier-price small{font-size:13px;font-weight:500;color:var(--ink-mut);letter-spacing:0;}
   .tier ul{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;font-size:14px;color:var(--ink-mut);}
   .tier li::before{content:"✓";color:#7ee0a8;margin-right:8px;font-weight:700;}
+  .tiers-4{grid-template-columns:repeat(4,1fr);max-width:1240px;gap:16px;}
+  @media(max-width:1200px){.tiers-4{grid-template-columns:repeat(2,1fr);max-width:860px;}}
+  @media(max-width:700px){.tiers-4{grid-template-columns:1fr;max-width:520px;}}
   .tiers-2{grid-template-columns:1.15fr 1fr;max-width:920px;}
   @media(max-width:960px){.tiers-2{grid-template-columns:1fr;max-width:520px;}}
   .tier-ask{cursor:default;display:flex;flex-direction:column;}
@@ -757,10 +760,10 @@
     <div class="sec-head reveal">
       <div class="sec-kicker">Don't want to run it yourself?</div>
       <h2 class="sec-title">Order a hosted audit</h2>
-      <p class="sec-sub">The tool stays free and MIT: run the full deep audit in your own agent any time. If you would rather not, pick a tier below. Every tier runs the site-wide URL audit the moment you pay and delivers it three ways: on screen at a private link, as a PDF, and by email. Deep Audit and Pro add a person in a real browser. <a href="/demo">See a finished report first</a>.</p>
+      <p class="sec-sub">The tool stays free and MIT: run the full deep audit in your own agent any time. If you would rather not, pick a tier below. Every tier runs the site-wide URL audit the moment you pay and delivers it three ways: on screen at a private link, as a PDF, and by email. Fix &amp; Verify adds a fix file for your coding agent and automated re-checks. Deep Audit and Pro add a person in a real browser. <a href="/demo">See a finished report first</a>.</p>
     </div>
     <form id="order-form" class="order-form" novalidate>
-      <div class="tiers reveal">
+      <div class="tiers tiers-4 reveal">
         <label class="tier selected" for="tier-single">
           <input type="radio" name="tier" id="tier-single" value="single" checked />
           <span class="tier-badge">Automated</span>
@@ -775,6 +778,19 @@
             <li>Searchable repair workspace with status saved in your browser</li>
             <li>Developer repair brief, issue CSV and report JSON exports; compare matching report snapshots</li>
             <li>Delivered in about a minute: on this site, as a PDF, by email</li>
+          </ul>
+        </label>
+        <label class="tier" for="tier-fix">
+          <input type="radio" name="tier" id="tier-fix" value="fix" />
+          <span class="tier-badge">Automated + re-checks</span>
+          <p class="tier-name">Fix &amp; Verify</p>
+          <div class="tier-price">$299 <small>one-time</small></div>
+          <ul>
+            <li>Everything in Single Run</li>
+            <li>Agent Fix Pack your coding agent runs top to bottom</li>
+            <li>Verify my fixes: re-audit the same site up to 10 times in 30 days with a before/after on every finding</li>
+            <li>A shareable proof page once critical, high and medium issues are clear</li>
+            <li>We do not touch your code: your agent applies the fixes, we prove them</li>
           </ul>
         </label>
         <label class="tier" for="tier-standard">

@@ -48,7 +48,7 @@ const tier = args.get("tier") ?? "single";
 const email = args.get("email") ?? "rob@fusiondataco.com";
 const outDir = args.get("out") ?? "docs/proof/2026-09-14/handler-rehearsal";
 const deferUrl = args.get("defer-url") === "true";
-if (!isAuditTier(tier)) throw new Error(`--tier must be single | standard | pro (got ${tier})`);
+if (!isAuditTier(tier)) throw new Error(`--tier must be single | fix | standard | pro (got ${tier})`);
 
 const log: string[] = [];
 function step(n: number, title: string, evidence: unknown) {

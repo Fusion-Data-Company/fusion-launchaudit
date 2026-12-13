@@ -706,6 +706,9 @@ async function main() {
     //      faithful stand-in for production in the checkout rehearsal:
     //      /api/checkout, /api/stripe-webhook (raw body), /api/order-status,
     //      /api/order-url, /api/order-report (binary), /api/demo, /api/grade...
+    // Mirrors the vercel.json rewrite: /proof/<id> is served by /api/proof.
+    const proofMatch = /^\/proof\/([A-Za-z0-9_-]{1,80})\/?$/.exec(request.url);
+    if (proofMatch) request.url = `/api/proof?id=${proofMatch[1]}`;
     if (request.url.startsWith("/api/")) {
       const served = await serveApiHandler(request, response);
       if (served) return;
